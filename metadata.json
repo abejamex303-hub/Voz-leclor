@@ -1,0 +1,6 @@
+{
+  "name": "LectorVoz",
+  "description": "Lector de textos en voz alta con resaltado en tiempo real, selector de voces, temporizador y exportación de audio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
