@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -16,21 +17,26 @@ jobs:
     - name: Checkout repository
       uses: actions/checkout@v4
 
-    - name: Descomprimir ZIP
+    - name: Descomprimir ZIP y localizar el proyecto
       run: |
-        shopt -s nullglob
-        zips=(*.zip)
-        if [ ${#zips[@]} -gt 1 ]; then
-          echo "Deja un solo archivo .zip en la raíz"; exit 1
-        fi
-        if [ ${#zips[@]} -eq 1 ]; then
-          unzip -q "${zips[0]}" -d /tmp/zip
-          SRC=$(dirname "$(find /tmp/zip -name 'settings.gradle.kts' | head -n 1)")
+        ZIP=$(find . -name '*.zip' -not -path './.git/*' | head -n 1)
+        if [ -n "$ZIP" ]; then
+          unzip -q "$ZIP" -d /tmp/zip
+          FOUND=$(find /tmp/zip -name 'settings.gradle.kts' | head -n 1)
+          if [ -z "$FOUND" ]; then echo "El ZIP no contiene el proyecto"; exit 1; fi
+          SRC=$(dirname "$FOUND")
           rm -rf "$SRC/.github"
           cp -a "$SRC/." .
-          rm "${zips[0]}"
+          rm "$ZIP"
           git add -A
         fi
+        FOUND=$(find . -name 'settings.gradle.kts' -not -path './.git/*' | awk '{print length, $0}' | sort -n | head -n 1 | cut -d' ' -f2-)
+        if [ -z "$FOUND" ]; then
+          echo "No hay proyecto ni ZIP. Contenido del repositorio:"
+          ls -R | head -n 60
+          exit 1
+        fi
+        echo "PROJECT_DIR=$(dirname "$FOUND")" >> "$GITHUB_ENV"
 
     - name: Set up JDK 17
       uses: actions/setup-java@v4
@@ -38,20 +44,26 @@ jobs:
         distribution: 'temurin'
         java-version: '17'
 
-    - name: Generate debug keystore for CI
-      run: |
-        [ -f debug.keystore ] || keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+    - name: Instalar Gradle (por si falta gradlew)
+      uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: '9.3.1'
 
     - name: Build Debug APK with Gradle
       run: |
-        chmod +x gradlew
-        ./gradlew assembleDebug
+        cd "$PROJECT_DIR"
+        [ -f debug.keystore ] || keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+        if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+          bash gradlew assembleDebug
+        else
+          gradle assembleDebug
+        fi
 
     - name: Upload APK artifact
       uses: actions/upload-artifact@v4
       with:
         name: app-debug
-        path: app/build/outputs/apk/debug/app-debug.apk
+        path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
 
     - name: Guardar el código descomprimido
       run: |
@@ -61,4 +73,3 @@ jobs:
           git commit -m "Descomprimir código corregido"
           git push
         fi
-
