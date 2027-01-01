@@ -417,16 +417,42 @@ class LectorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val readResult = withContext(Dispatchers.IO) {
                 runCatching {
-                    val resolver = getApplication<Application>().contentResolver
-                    resolver.openInputStream(uri)?.use { stream ->
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-                    } ?: error("No se pudo abrir el archivo.")
+                    val context = getApplication<Application>()
+                    val resolver = context.contentResolver
+                    val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: error("No se pudo abrir el archivo.")
+                    val rawText = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull().orEmpty()
+                    val lowerName = displayName?.lowercase().orEmpty()
+
+                    if (lowerName.endsWith(".pdf") || lowerName.endsWith(".epub") || rawText.take(100).contains("%PDF") || rawText.contains("PK\u0003\u0004")) {
+                        val sb = StringBuilder()
+                        var currentWord = StringBuilder()
+                        for (b in bytes) {
+                            val ch = b.toInt().toChar()
+                            if (ch in ' '..'~' || ch == '\n' || ch == '\r' || ch == '\t' || ch in 'á'..'ÿ') {
+                                currentWord.append(ch)
+                            } else {
+                                if (currentWord.length >= 4) {
+                                    sb.append(currentWord.toString().trim()).append(" ")
+                                }
+                                currentWord = StringBuilder()
+                            }
+                        }
+                        if (currentWord.length >= 4) {
+                            sb.append(currentWord.toString().trim())
+                        }
+                        val extracted = sb.toString().replace(Regex("\\s+"), " ").trim()
+                        if (extracted.isNotBlank()) extracted else rawText
+                    } else {
+                        rawText.ifEmpty {
+                            bytes.decodeToString()
+                        }
+                    }
                 }
             }
             readResult.onSuccess { text ->
                 val cleaned = text.trim()
                 if (cleaned.isEmpty()) {
-                    _messages.tryEmit("El archivo está vacío.")
+                    _messages.tryEmit("El archivo está vacío o no se pudo extraer texto.")
                     return@onSuccess
                 }
                 val cleanTitle = displayName
@@ -435,16 +461,16 @@ class LectorViewModel(application: Application) : AndroidViewModel(application) 
                     ?.trim()
                     .orEmpty()
                 val ext = displayName?.substringAfterLast('.', "")?.uppercase().orEmpty()
-                val source = if (ext.isNotBlank()) "Archivo $ext" else "Archivo"
+                val source = if (ext.isNotBlank()) "Drive ($ext)" else "Google Drive"
                 val saved = repository.saveNewDocument(
                     title = cleanTitle.ifEmpty { TextSegmenter.deriveTitle(cleaned) },
                     content = cleaned,
                     sourceLabel = source,
                 )
                 openDocument(saved, autoPlay = true)
-                _messages.tryEmit("Importado: ${saved.title}")
-            }.onFailure {
-                _messages.tryEmit("No se pudo leer el archivo seleccionado.")
+                _messages.tryEmit("Importado desde Drive: ${saved.title}")
+            }.onFailure { err ->
+                _messages.tryEmit(err.message ?: "No se pudo leer el archivo seleccionado de Google Drive.")
             }
         }
     }
