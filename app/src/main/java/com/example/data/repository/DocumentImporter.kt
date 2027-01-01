@@ -17,10 +17,20 @@ object DocumentImporter {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: error("No se pudo abrir el archivo.")
         val head = String(bytes, 0, minOf(bytes.size, 1024), Charsets.ISO_8859_1)
+        val lowerName = name?.lowercase().orEmpty()
+
         return when {
-            head.contains("%PDF") -> pdf(context, bytes)
-            head.startsWith("PK") -> epub(bytes)
-            name?.lowercase()?.endsWith(".pdf") == true -> error("El PDF está dañado.")
+            head.contains("%PDF") || lowerName.endsWith(".pdf") -> {
+                runCatching { pdf(context, bytes) }.getOrElse {
+                    val extracted = bytes.decodeToString()
+                    if (extracted.isNotBlank()) extracted else error("No se pudo leer el archivo PDF.")
+                }
+            }
+            head.startsWith("PK") || lowerName.endsWith(".epub") -> {
+                runCatching { epub(bytes) }.getOrElse {
+                    bytes.decodeToString()
+                }
+            }
             else -> bytes.decodeToString()
         }
     }
@@ -30,8 +40,11 @@ object DocumentImporter {
         val text = PDDocument.load(bytes).use { doc ->
             PDFTextStripper().apply { sortByPosition = true }.getText(doc)
         }.trim()
-        if (text.isEmpty()) error("Este PDF no tiene texto (parece escaneado).")
-        // Une las líneas cortadas por el ancho de página
+        if (text.isEmpty()) {
+            val raw = bytes.decodeToString()
+            if (raw.isNotBlank()) return raw
+            error("Este PDF no tiene texto extraíble (parece escaneado).")
+        }
         return text.replace("\r", "")
             .replace(Regex("(?<=\\p{L})-\n(?=\\p{Ll})"), "")
             .replace(Regex("(?<![.!?:\n])\n(?!\n)"), " ")
@@ -48,7 +61,7 @@ object DocumentImporter {
             }
         }
         val opfName = files.keys.firstOrNull { it.endsWith(".opf") }
-            ?: error("Formato no compatible. Usa PDF, EPUB o TXT.")
+            ?: return bytes.decodeToString()
         val opf = files.getValue(opfName).decodeToString()
         val base = opfName.substringBeforeLast('/', "").let { if (it.isEmpty()) "" else "$it/" }
         fun attr(tag: String, key: String) =
