@@ -182,7 +182,19 @@ fun LectorVozApp(viewModel: LectorViewModel) {
                                 }
                             },
                             onImportFile = {
-                                openDocLauncher.launch(arrayOf("*/*"))
+                                openDocLauncher.launch(
+                                    arrayOf(
+                                        "application/pdf",
+                                        "application/epub+zip",
+                                        "text/plain",
+                                        "text/markdown",
+                                        "text/csv",
+                                        "application/msword",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "application/octet-stream",
+                                        "*/*"
+                                    )
+                                )
                             },
                             onCreateNew = viewModel::openNewEditor,
                             onLoadSample = viewModel::loadSampleDocument,
